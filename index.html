@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ARZ Market Viewer</title>
+    <style>
+        :root {
+            --bg-color: #0f0f0f;
+            --card-bg: #1a1a1a;
+            --accent: #ff9800;
+            --text: #e0e0e0;
+            --price: #4caf50;
+            --border: #333;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text);
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            line-height: 1.6;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .header-controls {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 30px;
+            position: sticky;
+            top: 10px;
+            background: rgba(15, 15, 15, 0.95);
+            padding: 15px;
+            border-radius: 10px;
+            backdrop-filter: blur(5px);
+            border: 1px solid var(--border);
+            z-index: 1000;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+
+        input, select {
+            background: #252525;
+            border: 1px solid var(--border);
+            color: white;
+            padding: 12px;
+            border-radius: 6px;
+            outline: none;
+            transition: border 0.3s;
+        }
+
+        input:focus, select:focus { border-color: var(--accent); }
+        input { flex-grow: 1; min-width: 200px; }
+
+        .market-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+            gap: 20px;
+        }
+
+        .shop-card {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            overflow: hidden;
+            transition: transform 0.2s;
+        }
+
+        .shop-card:hover { transform: translateY(-3px); }
+
+        .shop-header {
+            background: #252525;
+            padding: 12px 15px;
+            font-weight: bold;
+            color: var(--accent);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+        }
+
+        .items-list { padding: 10px 15px; }
+
+        .item-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 6px 0;
+            border-bottom: 1px solid #222;
+            font-size: 0.95rem;
+        }
+
+        .item-row:last-child { border-bottom: none; }
+        .item-price { color: var(--price); font-weight: 500; }
+
+        #status {
+            text-align: center;
+            margin-bottom: 15px;
+            color: #888;
+            font-style: italic;
+        }
+
+        /* Адаптивность для мобилок */
+        @media (max-width: 600px) {
+            .header-controls { flex-direction: column; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header-controls">
+        <input type="text" id="searchInput" placeholder="Поиск предмета или владельца лавки...">
+        <select id="serverSelect"></select>
+    </div>
+
+    <div id="status">Загрузка данных...</div>
+    <div class="market-grid" id="marketDisplay"></div>
+</div>
+
+<script>
+    const servers = [
+        {name: 'Vice City', number: '200'}, {name: 'Все сервера', number: '-1'},
+        {name: 'Phoenix', number: '1'}, {name: 'Tucson', number: '2'},
+        {name: 'Scottdale', number: '3'}, {name: 'Chandler', number: '4'},
+        {name: 'Brainburg', number: '5'}, {name: 'SaintRose', number: '6'},
+        {name: 'Mesa', number: '7'}, {name: 'Red Rock', number: '8'},
+        {name: 'Yuma', number: '9'}, {name: 'Surprise', number: '10'},
+        {name: 'Prescott', number: '11'}, {name: 'Glendale', number: '12'},
+        {name: 'Kingman', number: '13'}, {name: 'Winslow', number: '14'},
+        {name: 'Payson', number: '15'}, {name: 'Gilbert', number: '16'},
+        {name: 'Show Low', number: '17'}, {name: 'CasaGrande', number: '18'},
+        {name: 'Page', number: '19'}, {name: 'Sun City', number: '20'},
+        {name: 'Queen Creek', number: '21'}, {name: 'Sedona', number: '22'},
+        {name: 'Holiday', number: '23'}, {name: 'Wednesday', number: '24'},
+        {name: 'Yava', number: '25'}, {name: 'Faraway', number: '26'},
+        {name: 'Bumble Bee', number: '27'}, {name: 'Christmas', number: '28'},
+        {name: 'Mirage', number: '29'}, {name: 'Love', number: '30'},
+        {name: 'Drake', number: '31'}, {name: 'Space', number: '32'},
+        {name: 'Mobile I', number: '101'}, {name: 'Mobile II', number: '102'},
+        {name: 'Mobile III', number: '103'}
+    ];
+
+    let itemsNames = {};
+    let rawMarketData = [];
+
+    // Инициализация селектора
+    const select = document.getElementById('serverSelect');
+    servers.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s.number;
+        opt.textContent = s.name;
+        select.appendChild(opt);
+    });
+    select.value = "-1";
+
+    // Загрузка базы предметов
+    async function loadItemsBase() {
+        try {
+            const res = await fetch("https://raw.githubusercontent.com/FREYM1337/forumnick/main/items_data.json");
+            itemsNames = await res.json();
+        } catch (e) {
+            console.error("Ошибка загрузки базы названий", e);
+        }
+    }
+
+    // Загрузка данных рынка через прокси
+    async function fetchData() {
+        const serverId = select.value;
+        const status = document.getElementById('status');
+        status.textContent = "Обновление данных...";
+        
+        try {
+            // Используем corsproxy.io для обхода ограничений GitHub -> ARZ API
+            const proxyUrl = "https://corsproxy.io/?";
+            const targetUrl = `https://api.arz.market/api/getSelectedMarketplace/${serverId}`;
+            
+            const res = await fetch(proxyUrl + encodeURIComponent(targetUrl));
+            if (!res.ok) throw new Error("Ошибка сервера");
+            
+            rawMarketData = await res.json();
+            render();
+            status.textContent = `Данные обновлены в ${new Date().toLocaleTimeString()}`;
+        } catch (e) {
+            status.textContent = "Ошибка загрузки. Попробуйте обновить страницу.";
+            console.error(e);
+        }
+    }
+
+    function render() {
+        const container = document.getElementById('marketDisplay');
+        const query = document.getElementById('searchInput').value.toLowerCase();
+        container.innerHTML = "";
+
+        // API возвращает объект, где ключи - это ID лавок или массив лавок
+        // Превращаем в массив для удобства
+        const shops = Array.isArray(rawMarketData) ? rawMarketData : Object.values(rawMarketData);
+
+        shops.forEach(shop => {
+            let filteredItems = [];
+            const owner = shop.ownerName || "Неизвестный";
+
+            if (shop.items && Array.isArray(shop.items)) {
+                filteredItems = shop.items.filter(item => {
+                    const name = (itemsNames[item.id] || `Предмет #${item.id}`).toLowerCase();
+                    return name.includes(query) || owner.toLowerCase().includes(query);
+                });
+            }
+
+            if (filteredItems.length > 0) {
+                const card = document.createElement('div');
+                card.className = 'shop-card';
+                
+                let itemsHtml = filteredItems.map(item => `
+                    <div class="item-row">
+                        <span>${itemsNames[item.id] || 'ID: '+item.id}</span>
+                        <span class="item-price">${Number(item.price).toLocaleString()}$</span>
+                    </div>
+                `).join('');
+
+                card.innerHTML = `
+                    <div class="shop-header">
+                        <span>👤 ${owner}</span>
+                        <small style="color: #888">🛒 ${filteredItems.length}</small>
+                    </div>
+                    <div class="items-list">${itemsHtml}</div>
+                `;
+                container.appendChild(card);
+            }
+        });
+    }
+
+    // События
+    select.onchange = fetchData;
+    document.getElementById('searchInput').oninput = render;
+
+    // Старт
+    (async () => {
+        await loadItemsBase();
+        await fetchData();
+        // Автообновление раз в минуту
+        setInterval(fetchData, 60000);
+    })();
+</script>
+</body>
+</html>
